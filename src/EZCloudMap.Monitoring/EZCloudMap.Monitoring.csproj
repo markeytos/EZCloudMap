@@ -2,7 +2,7 @@
   <ItemGroup>
     <PackageReference Include="Azure.Security.KeyVault.Keys" Version="4.11.0" />
     <PackageReference Include="Azure.Storage.Blobs" Version="12.30.2" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.1" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../EZCloudMap.Core/EZCloudMap.Core.csproj" />
