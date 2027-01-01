@@ -1,0 +1,95 @@
+@page "/portal-access"
+@using EZCloudMap.Core.Monitor
+@inject IMonitorService MonitorService
+
+<PageTitle>Who can see this, EZCloudMap</PageTitle>
+<PageHeader Title="Who can see this" Text="This map shows an attacker where to go, so keep both lists short." />
+@if (MonitorService.Status == null)
+{
+    <div class="card"><h2>Only for an installed EZCloudMap</h2><p>A snapshot you open here stays in your browser, so there is no portal to protect.</p></div>
+    return;
+}
+@if (MonitorService.Status.CanApprove)
+{
+    <div class="card rows">
+        <h2>People who can open this portal</h2>
+        @if (Portal?.Problem != null)
+        {
+            <div class="banner warn" role="alert">This list may be out of date. @Portal.Problem</div>
+        }
+        @if (Portal?.CheckedOn == null)
+        {
+            <p>Not checked yet. Until then, look at the app’s users and groups in Entra.</p>
+        }
+        else
+        {
+            @if (!Portal.IsAssignmentRequired)
+            {
+                <div class="banner warn" role="alert">“Assignment required” is off, so everyone in the tenant can sign in. They still get no data without a role. Turn it back on in Entra.</div>
+            }
+            @foreach (PortalUser user in Portal.Users.OrderBy(user => user.Role).ThenBy(user => user.Name))
+            {
+                <div class="row" @key="@(user.ObjectID + user.Role + user.ThroughGroup)">
+                    <span class="badge">@user.Role</span>
+                    <div><strong>@user.Name</strong>@if (user.ThroughGroup != null)
+                    {
+                        <br /><small>Through the group @user.ThroughGroup</small>
+                    }</div>
+                </div>
+            }
+            @if (Portal.Users.Count == 0)
+            {
+                <p>Nobody has a role right now.</p>
+            }
+            <small>Checked @Portal.CheckedOn.Value.ToString("d MMM yyyy, HH:mm") UTC. You get an alert when someone is added.</small>
+        }
+    </div>
+}
+else
+{
+    <div class="card"><h2>People who can open this portal</h2><p>Only approvers can see this list.</p></div>
+}
+<div class="card rows">
+    <h2>People and apps that can read the storage directly</h2>
+    @if (Storage == null)
+    {
+        <p>Not checked yet. The first scan does it.</p>
+    }
+    else
+    {
+        @if (Storage.Problem != null)
+        {
+            <div class="banner warn" role="alert">This list may be incomplete. @Storage.Problem</div>
+        }
+        <p>The stored scans are encrypted. Whoever can use the key as well can read them.</p>
+        @ShowHolders(Storage.Readers, "high", "Can read")
+        @ShowHolders(Storage.KeyUsers, "medium", "Can use the key")
+        @ShowHolders(Storage.PossibleReaders, "medium", "Could get in")
+        @if (Storage.Readers.Count + Storage.KeyUsers.Count + Storage.PossibleReaders.Count == 0 && Storage.Problem == null)
+        {
+            <p>Nobody but EZCloudMap itself.</p>
+        }
+    }
+</div>
+
+@code {
+    private PortalAccessReport? Portal
+    {
+        get { return MonitorService.Status?.PortalAccess; }
+    }
+
+    private StorageAccessReport? Storage
+    {
+        get { return MonitorService.Status?.StorageAccess; }
+    }
+
+    private static RenderFragment ShowHolders(List<StorageAccessHolder> holders, string tone, string label)
+    {
+        return @<text>
+            @foreach (StorageAccessHolder holder in holders)
+            {
+                <div class="row" @key="@(label + holder.Key)"><span class="badge @tone">@label</span><div><strong>@holder.Name</strong><br /><small>@holder.Explanation</small></div></div>
+            }
+        </text>;
+    }
+}

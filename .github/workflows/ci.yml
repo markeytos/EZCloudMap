@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Build
+        run: dotnet build EZCloudMap.slnx --configuration Release
+      - name: Test
+        run: |
+          dotnet test tests/EZCloudMap.Tests --configuration Release --no-build
+          dotnet test tests/EZCloudMap.Functions.Tests --configuration Release --no-build
+      - name: Try the command line on sample data
+        run: |
+          tool="dotnet src/EZCloudMap.Cli/bin/Release/net10.0/ezcloudmap.dll"
+          $tool sample --out sample
+          $tool report sample/sample-current.json --baseline sample/sample-baseline.json --trust-ca sample/sample-ca.cer
+          $tool threat-model sample/sample-current.json --scope rg-payments --out sample/threat-model.md
+      - name: Build the Azure deployment packages
+        shell: pwsh
+        run: ./scripts/Build-Package.ps1
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image
+        run: docker build --tag ezcloudmap:test .
+      - name: Run it without a writable disk or any rights
+        run: docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges ezcloudmap:test --version

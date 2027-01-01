@@ -1,0 +1,185 @@
+<div class="scroll map">
+    <svg width="@Width" height="@Height" viewBox="0 0 @Width @Height" role="group" aria-label="Access map">
+        <defs>
+            <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 8 4 0 8z" fill="#8391a1" /></marker>
+            <marker id="arrow-risky" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 8 4 0 8z" fill="#c50f1f" /></marker>
+        </defs>
+        @foreach (DrawnLink link in _links)
+        {
+            <path @key="link" class="line @(link.IsRisky ? "risky" : null)" d="@link.Path" marker-end="url(#@(link.IsRisky ? "arrow-risky" : "arrow"))" />
+        }
+        @foreach (DrawnLink link in _links)
+        {
+            @((MarkupString)$"<text class=\"line-label\" x=\"{link.LabelX}\" y=\"{link.LabelY}\"><title>{System.Net.WebUtility.HtmlEncode(link.Label)}</title>{Encode(link.Label, LongestLabel)}</text>")
+        }
+        @foreach (MapBox box in Map.Boxes)
+        {
+            <g @key="box.Key" class="box @box.Tone.ToString().ToLowerInvariant()" tabindex="0" role="button" aria-pressed="@(box.Key == SelectedKey ? "true" : "false")"
+               aria-label="@($"{box.Title}, {box.Subtitle}")" @onclick="() => OnSelected.InvokeAsync(box)" @onkeydown="pressed => SelectWithKeyAsync(pressed, box)" @onkeydown:preventDefault="_isSelectKey">
+                <title>@box.Title</title>
+                <rect x="@GetLeft(box)" y="@GetTop(box)" width="@BoxWidth" height="@BoxHeight" rx="9" />
+                @((MarkupString)$"<text x=\"{GetLeft(box) + 10}\" y=\"{GetTop(box) + 21}\">{Encode(box.Title, 22)}</text><text class=\"sub\" x=\"{GetLeft(box) + 10}\" y=\"{GetTop(box) + 38}\">{Encode(box.Subtitle, 27)}</text>")
+            </g>
+        }
+    </svg>
+</div>
+
+@code {
+    private const int BoxWidth = 176;
+    private const int BoxHeight = 50;
+    private const int SmallestGap = 96;
+    private const int LongestLabel = 26;
+    private const int LetterWidth = 6;
+    private const int LabelHeight = 14;
+    private const int RowHeight = 78;
+    private const int Margin = 14;
+
+    [Parameter, EditorRequired] public AccessMap Map { get; set; } = null!;
+    [Parameter] public string? SelectedKey { get; set; }
+    [Parameter] public EventCallback<MapBox> OnSelected { get; set; }
+
+    private List<DrawnLink> _links = [];
+    private bool _isSelectKey;
+    private int _columnWidth = BoxWidth + SmallestGap;
+
+    private int Width
+    {
+        get { return Map.Boxes.Max(GetLeft) + BoxWidth + Margin; }
+    }
+
+    private int Height
+    {
+        get { return Map.Boxes.Max(GetTop) + BoxHeight + Margin; }
+    }
+
+    protected override void OnParametersSet()
+    {
+        Dictionary<string, MapBox> boxByKey = Map.Boxes.ToDictionary(box => box.Key);
+        // Wide enough for a bend and the longest label next to it.
+        int widestLabel = Map.Links.Select(link => GetWidth(link.Label)).DefaultIfEmpty(0).Max();
+        _columnWidth = BoxWidth + Math.Max(SmallestGap, widestLabel + 72);
+        _links = [];
+        foreach (MapLink link in Map.Links)
+        {
+            if (boxByKey.TryGetValue(link.FromKey, out MapBox? from) && boxByKey.TryGetValue(link.ToKey, out MapBox? to))
+            {
+                _links.Add(Draw(link, from, to));
+            }
+        }
+    }
+
+    private async Task SelectWithKeyAsync(KeyboardEventArgs pressed, MapBox box)
+    {
+        _isSelectKey = pressed.Key is "Enter" or " ";
+        if (_isSelectKey)
+        {
+            await OnSelected.InvokeAsync(box);
+        }
+    }
+
+    private int GetLeft(MapBox box)
+    {
+        return Margin + box.Column * _columnWidth;
+    }
+
+    private static int GetTop(MapBox box)
+    {
+        return Margin + box.Row * RowHeight;
+    }
+
+    private DrawnLink Draw(MapLink link, MapBox from, MapBox to)
+    {
+        int startX = GetLeft(from) + BoxWidth;
+        int startY = GetTop(from) + BoxHeight / 2;
+        int endX = GetLeft(to) - 3;
+        int endY = GetTop(to) + BoxHeight / 2;
+        bool isRisky = link.Level >= AccessLevel.ReadData && (from.Tone == BoxTone.Risky || link.Level == AccessLevel.TakeOver);
+        int halfLabel = GetWidth(link.Label) / 2;
+        LabelSpot nearStart = new(startX + halfLabel + 8, startY - 8);
+        LabelSpot nearEnd = new(endX - halfLabel - 12, endY - 8);
+        if (startY == endY && !HasBoxBetween(from, to, from.Row))
+        {
+            LabelSpot middle = new(startX + (_columnWidth - BoxWidth) / 2, startY - 8);
+            return new DrawnLink($"M{startX} {startY}H{endX}", link.Label, PickFree(link.Label, [middle, nearStart, nearEnd]), isRisky);
+        }
+        // Follow whichever row is free, or the gap under the row, so no line hides behind a box.
+        bool isStartRowFree = !HasBoxBetween(from, to, from.Row);
+        bool isEndRowFree = !HasBoxBetween(from, to, to.Row);
+        // Lines that meet at one box stay on their own row until the end, so their labels don't collide.
+        int startingTogether = Map.Links.Count(other => other.FromKey == link.FromKey);
+        int endingTogether = Map.Links.Count(other => other.ToKey == link.ToKey);
+        bool staysOnStartRow = isStartRowFree && (!isEndRowFree || endingTogether > startingTogether);
+        int laneY = staysOnStartRow ? startY : isEndRowFree ? endY : startY + RowHeight / 2;
+        int lastBendX = endX - 68;
+        string path = $"M{startX} {startY}{BendTo(startX + 12, startY, laneY)}H{lastBendX - 6}{BendTo(lastBendX, laneY, endY)}H{endX}";
+        LabelSpot underneath = new((startX + endX) / 2, laneY + 4);
+        List<LabelSpot> spots = laneY == endY ? [nearEnd, underneath]
+            : laneY == startY ? [nearStart, underneath]
+            : [underneath, nearEnd];
+        return new DrawnLink(path, link.Label, PickFree(link.Label, spots), isRisky);
+    }
+
+    private LabelSpot PickFree(string label, List<LabelSpot> spots)
+    {
+        // Above the line if there is room, else just below it.
+        List<LabelSpot> spotsBelow = spots.Select(spot => new LabelSpot(spot.X, spot.Y + 24)).ToList();
+        List<LabelSpot> allSpots = [.. spots, .. spotsBelow];
+        return allSpots.Find(spot =>
+            _links.All(drawn =>
+                Math.Abs(drawn.LabelY - spot.Y) >= LabelHeight
+                || Math.Abs(drawn.LabelX - spot.X) >= (GetWidth(drawn.Label) + GetWidth(label)) / 2
+            )
+        ) ?? spots[0];
+    }
+
+    private static int GetWidth(string label)
+    {
+        return Math.Min(label.Length, LongestLabel) * LetterWidth;
+    }
+
+    private static string BendTo(int startX, int fromY, int toY)
+    {
+        return fromY == toY ? "" : $"H{startX}C{startX + 24} {fromY} {startX + 20} {toY} {startX + 44} {toY}";
+    }
+
+    private bool HasBoxBetween(MapBox from, MapBox to, int row)
+    {
+        return Map.Boxes.Any(box => box.Row == row && box.Column > from.Column && box.Column < to.Column);
+    }
+
+    private static string Encode(string text, int longest)
+    {
+        string shortened = text.Length <= longest ? text : text[..(longest - 1)].TrimEnd() + "…";
+        return System.Net.WebUtility.HtmlEncode(shortened);
+    }
+
+    private class DrawnLink
+    {
+        public string Path { get; }
+        public string Label { get; }
+        public int LabelX { get; }
+        public int LabelY { get; }
+        public bool IsRisky { get; }
+
+        public DrawnLink(string path, string label, LabelSpot labelSpot, bool isRisky)
+        {
+            Path = path;
+            Label = label;
+            LabelX = labelSpot.X;
+            LabelY = labelSpot.Y;
+            IsRisky = isRisky;
+        }
+    }
+
+    private class LabelSpot
+    {
+        public int X { get; }
+        public int Y { get; }
+
+        public LabelSpot(int x, int y)
+        {
+            X = x;
+            Y = y;
+        }
+    }
+}

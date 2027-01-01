@@ -1,0 +1,171 @@
+@page "/access-map"
+@inherits ReportPage
+
+<PageHeader Title="Access map" Text="Pick a question or search, then select a box to see why it is there." />
+@if (Report == null || _map == null)
+{
+    <NothingOpen />
+    return;
+}
+<div class="buttons">
+    @foreach (MapQuestion question in _questions)
+    {
+        <button class="btn plain" aria-pressed="@(question == _question ? "true" : "false")" @onclick="() => Ask(question)">@question.Text</button>
+    }
+</div>
+<div class="find">
+    <MudAutocomplete T="CloudNode" Label="Or find a person, app or resource" Variant="Variant.Outlined" Margin="Margin.Dense" Value="_found" ValueChanged="AskAbout"
+                     SearchFunc="SearchAsync" ToStringFunc="@(node => node?.Name)" ResetValueOnEmptyText="true" Clearable="true" MaxItems="40" DebounceInterval="150">
+        <ItemTemplate>@context.Name <small>@Describe(context)</small></ItemTemplate>
+    </MudAutocomplete>
+</div>
+@if (_found != null)
+{
+    <div class="buttons">
+        <button class="btn plain" aria-pressed="@(_question?.IsReach == false ? "true" : "false")" @onclick="() => Ask(new MapQuestion(_found.ID, false))">Who can get to it?</button>
+        <button class="btn plain" aria-pressed="@(_question?.IsReach == true ? "true" : "false")" @onclick="() => Ask(new MapQuestion(_found.ID, true))">What can it reach?</button>
+    </div>
+}
+<div class="card">
+    <strong role="status">@_map.Summary</strong>
+    <AccessMapView Map="_map" SelectedKey="@_selected?.Key" OnSelected="box => _selected = box" />
+    @if (_map.HiddenCount > 0)
+    {
+        <small>@_map.HiddenCount more are not drawn. Select a box, then “Ask about this” to follow it further.</small>
+    }
+</div>
+@if (_selected != null)
+{
+    <div class="card">
+        <h2>@_selected.Title</h2>
+        <p>@_selected.Explanation</p>
+        @if (Report.Graph.Find(_selected.Key) is { } node && node != _found)
+        {
+            <div><button class="btn plain" @onclick="() => AskAbout(node)">Ask about this</button></div>
+        }
+        @if (_selected.Key is CloudIDs.EveryApp or AccessWalker.OrdinaryGroups or AccessWalker.OrdinaryUsers && _question?.Key != _selected.Key)
+        {
+            <div><button class="btn plain" @onclick="() => Ask(new MapQuestion(_selected.Key, false))">Show who can do this</button></div>
+        }
+        @if (Report.Graph.FindSharedCertificate(_selected.Key) != null && _question?.Key != _selected.Key)
+        {
+            <div><button class="btn plain" @onclick="() => Ask(new MapQuestion(_selected.Key, true))">Show every app it opens</button></div>
+        }
+        <small>Red marks a risky route. Blue boxes are the role or policy that grants the access. View-only roles are left out.</small>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery] public string? About { get; set; }
+
+    private List<MapQuestion> _questions = [];
+    private MapQuestion? _question;
+    private CloudNode? _found;
+    private AccessMap? _map;
+    private MapBox? _selected;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        PrepareQuestions();
+    }
+
+    protected override void OnTenantChanged()
+    {
+        PrepareQuestions();
+        base.OnTenantChanged();
+    }
+
+    private void PrepareQuestions()
+    {
+        if (Report == null)
+        {
+            return;
+        }
+        _questions = [new MapQuestion(CloudIDs.Internet, true, "What can the internet reach?")];
+        string? prizeID = Report.Maps.FindShortestWayIn().LastOrDefault()?.Key;
+        CloudNode? prize = Report.Graph.Find(prizeID)
+            ?? Report.Graph.GetResources(ResourceTypes.KeyVault).FirstOrDefault()
+            ?? Report.Graph.GetSensitiveResources().FirstOrDefault();
+        if (prize != null)
+        {
+            _questions.Add(new MapQuestion(prize.ID, false, $"Who can get to {prize.Name}?"));
+        }
+        CloudNode? strongestApp = Report.Findings
+            .Where(finding => finding.Key.StartsWith("app-takeover:", StringComparison.Ordinal))
+            .Select(finding => Report.Graph.Find(finding.NodeID))
+            .FirstOrDefault();
+        if (strongestApp != null)
+        {
+            _questions.Add(new MapQuestion(strongestApp.ID, true, $"What can {strongestApp.Name} do?"));
+        }
+        SharedCertificate? widestCertificate = Report.Graph.SharedCertificates.FirstOrDefault();
+        if (widestCertificate != null)
+        {
+            _questions.Add(new MapQuestion(widestCertificate.ID, true, $"What does the certificate shared by {widestCertificate.Apps.Count} apps open?"));
+        }
+        _questions.Add(new MapQuestion(CloudIDs.EveryApp, false, "Who can take over the tenant?"));
+        SharedCertificate? linkedCertificate = About == null ? null : Report.Graph.FindSharedCertificate(About);
+        Ask(linkedCertificate == null ? _questions[0] : new MapQuestion(linkedCertificate.ID, true));
+    }
+
+    private void Ask(MapQuestion question)
+    {
+        if (_found?.ID != question.Key)
+        {
+            _found = null;
+        }
+        _question = question;
+        _map = question.IsReach ? Report!.Maps.BuildReachOf(question.Key) : Report!.Maps.BuildRoutesTo(question.Key);
+        _selected = _map.Boxes.First(box => box.Key == question.Key);
+    }
+
+    private void AskAbout(CloudNode? node)
+    {
+        _found = node;
+        if (node != null)
+        {
+            Ask(new MapQuestion(node.ID, NodeTypes.IsPrincipal(node.Type)));
+        }
+    }
+
+    private Task<IEnumerable<CloudNode>> SearchAsync(string? searchText, CancellationToken cancellationToken)
+    {
+        IEnumerable<CloudNode> matches = Report!.Snapshot.Nodes
+            .Where(node => NodeTypes.IsPrincipal(node.Type) || NodeTypes.IsScope(node.Type))
+            .Where(node => string.IsNullOrWhiteSpace(searchText) || node.Name.Contains(searchText.Trim(), StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(node => TenantGraph.IsSensitive(node) || NodeTypes.IsPrincipal(node.Type))
+            .ThenBy(node => node.Name, StringComparer.OrdinalIgnoreCase)
+            .Take(40)
+            .ToList();
+        return Task.FromResult(matches);
+    }
+
+    private string Describe(CloudNode node)
+    {
+        return node.Type switch
+        {
+            NodeTypes.Resource => ResourceTypes.GetFriendlyName(node.GetSetting(SettingNames.ResourceType)) + ", " + Report!.Graph.GetSubscriptionName(node.ID),
+            NodeTypes.ManagedIdentity => "managed identity",
+            NodeTypes.ManagementGroup => "management group",
+            NodeTypes.ResourceGroup => "resource group, " + Report!.Graph.GetSubscriptionName(node.ID),
+            NodeTypes.UnknownPrincipal => "deleted identity",
+            NodeTypes.RootScope => "everything in Azure",
+            _ => node.Type,
+        };
+    }
+
+    private class MapQuestion
+    {
+        public string Key { get; }
+        public bool IsReach { get; }
+        public string Text { get; }
+
+        public MapQuestion(string key, bool isReach, string text = "")
+        {
+            Key = key;
+            IsReach = isReach;
+            Text = text;
+        }
+    }
+}

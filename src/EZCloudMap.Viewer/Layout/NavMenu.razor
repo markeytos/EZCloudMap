@@ -1,0 +1,89 @@
+@implements IDisposable
+@inject TenantState TenantState
+@inject IMonitorService MonitorService
+
+<header class="side">
+    <a class="logo" href="">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a4.500 4.500 0 0 1-.5-9A6 6 0 0 1 18 8.500 4.800 4.800 0 0 1 17.500 18z" /><circle cx="12" cy="13" r="2.300" /></svg>
+        EZCloudMap
+    </a>
+    <nav aria-label="Main">
+        @foreach (NavItem item in _items.Where(item => item.Path != PortalAccessPath || MonitorService.IsConnected))
+        {
+            <NavLink href="@item.Path" class="@(item.HasGap ? "gap" : null)" Match="@(item.Path == "" ? NavLinkMatch.All : NavLinkMatch.Prefix)">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="@item.Icon" /></svg>
+                @item.Title
+                @if (GetCount(item.Path) is { } count and not "0")
+                {
+                    <span class="count">@count</span>
+                }
+            </NavLink>
+        }
+    </nav>
+    @if (MonitorService.Status != null)
+    {
+        <div class="who">@MonitorService.Status.UserName<br />@(MonitorService.Status.CanApprove ? "Approver" : "Reader")</div>
+    }
+</header>
+
+@code {
+    private const string PortalAccessPath = "portal-access";
+    private readonly List<NavItem> _items =
+    [
+        new("", "Overview", "M3 13a7 7 0 1 1 14 0M10 13l3-4"),
+        new("access-map", "Access map", "M4 5h4v3H4zM12 3h4v3h-4zM12 13h4v3h-4zM8 6.500h4M10 6.500v8h2"),
+        new("threat-model", "Threat model", "M10 3l6 2v5c0 4-3 6-6 7-3-1-6-3-6-7V5zM10 7v3M10 12.500v.1"),
+        new("findings", "Findings", "M10 3l7 13H3zM10 8v4M10 14v.1"),
+        new("changes", "Changes", "M4 7h11l-3-3M16 13H5l3 3"),
+        new("blind-spots", "Blind spots", "M3 10s3-5 7-5 7 5 7 5-3 5-7 5-7-5-7-5M4 16 16 4"),
+        new("network", "Network", "M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14M3 10h14M10 3c3 4 3 10 0 14-3-4-3-10 0-14"),
+        new("policies", "Policies", "M5 3h10v14H5zM8 7h4M8 10h4M8 13h2"),
+        new("apps", "Apps and certificates", "M4 3h12v9H4zM7 6h6M7 9h3M12 12v5l2-1 2 1v-5"),
+        new("open-snapshot", "Open a snapshot", "M10 13V4M6.500 7.500 10 4l3.500 3.500M4 13v3h12v-3", true),
+        new("scan-coverage", "Scan coverage", "M4 6h8M15 6h1M4 14h1M8 14h8M12 4v4M5 12v4"),
+        new(PortalAccessPath, "Who can see this", "M5 9h10v8H5zM7 9V6a3 3 0 0 1 6 0v3M10 12v2"),
+    ];
+
+    protected override void OnInitialized()
+    {
+        TenantState.Changed += StateHasChanged;
+    }
+
+    private string? GetCount(string path)
+    {
+        TenantReport? report = TenantState.Report;
+        switch (path)
+        {
+            case "changes":
+                return report?.Changes.Count(change =>
+                    !MonitorService.Approvals.Any(approval => approval.ChangeKey == change.Key)).ToString();
+            case "blind-spots":
+                return report?.BlindSpots.GetShortCount();
+            case "findings":
+                return report?.Findings.Count(finding => finding.Severity >= Severity.High).ToString();
+            default:
+                return null;
+        }
+    }
+
+    public void Dispose()
+    {
+        TenantState.Changed -= StateHasChanged;
+    }
+
+    private class NavItem
+    {
+        public string Path { get; }
+        public string Title { get; }
+        public string Icon { get; }
+        public bool HasGap { get; }
+
+        public NavItem(string path, string title, string icon, bool hasGap = false)
+        {
+            Path = path;
+            Title = title;
+            Icon = icon;
+            HasGap = hasGap;
+        }
+    }
+}

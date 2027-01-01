@@ -1,0 +1,154 @@
+@using System.Net
+@using EZCloudMap.Core.Threats
+
+<div class="scroll map">
+    @* Colours are written on the shapes, not in the style sheet, so a saved drawing keeps them. *@
+    <svg id="@ElementID" xmlns="http://www.w3.org/2000/svg" width="@_width" height="@_height" viewBox="0 0 @_width @_height" font-family="Inter, Segoe UI, Arial, sans-serif" role="group" aria-label="Data flow diagram of @Model.Scope.Name">
+        <defs>
+            <marker id="flow-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 8 4 0 8z" fill="#56616f" /></marker>
+            <marker id="flow-arrow-open" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 8 4 0 8z" fill="#c50f1f" /></marker>
+        </defs>
+        <rect width="@_width" height="@_height" fill="#ffffff" />
+        @if (Model.UnreadAreas.Count > 0)
+        {
+            @* In the drawing too, because a saved picture goes places without the page. *@
+            @Text(20, _height - 12, "Incomplete: some of this couldn’t be read.", 13, "#9e0a17", 600)
+        }
+        @foreach (TrustBoundary boundary in Model.Boundaries)
+        {
+            <rect @key="boundary.Key" x="@boundary.Left" y="@boundary.Top" width="@boundary.Width" height="@boundary.Height" rx="10" fill="#f7f9fb" stroke="#0071a2" stroke-width="1.5" stroke-dasharray="7 5" />
+            @Text(boundary.Left + 12, boundary.Top + 21, boundary.Name, 13, "#00577c", 600)
+        }
+        @foreach (DrawnFlow drawn in _flows)
+        {
+            <g @key="drawn.Flow.Key" class="pick" tabindex="0" role="button" aria-pressed="@IsSelected(drawn.Flow.Key)" aria-label="@($"Flow {drawn.Flow.Number}, {drawn.Flow.Label}")"
+               @onclick="() => OnSelected.InvokeAsync(drawn.Flow.Key)" @onkeydown="pressed => SelectWithKeyAsync(pressed, drawn.Flow.Key)">
+                <path d="@drawn.Path" fill="none" stroke="@(drawn.Flow.IsFromInternet ? "#c50f1f" : "#56616f")" stroke-width="@(SelectedKey == drawn.Flow.Key ? 3 : 1.5)" marker-end="url(#@(drawn.Flow.IsFromInternet ? "flow-arrow-open" : "flow-arrow"))" />
+                <circle cx="@drawn.BadgeX" cy="@drawn.BadgeY" r="10" fill="#ffffff" stroke="@(drawn.Flow.IsFromInternet ? "#c50f1f" : "#56616f")" stroke-width="@(SelectedKey == drawn.Flow.Key ? 3 : 1.5)" />
+                @Text(drawn.BadgeX, drawn.BadgeY + 4, drawn.Flow.Number.ToString(), 11, "#181d23", 600, "middle")
+            </g>
+        }
+        @foreach (ThreatElement element in Model.Elements)
+        {
+            string stroke = SelectedKey == element.Key ? "#0071a2" : "#434e5b";
+            int strokeWidth = SelectedKey == element.Key ? 3 : 1;
+            <g @key="element.Key" class="pick" tabindex="0" role="button" aria-pressed="@IsSelected(element.Key)" aria-label="@($"{element.Name}, {element.Description}")"
+               @onclick="() => OnSelected.InvokeAsync(element.Key)" @onkeydown="pressed => SelectWithKeyAsync(pressed, element.Key)">
+                @((MarkupString)$"<title>{WebUtility.HtmlEncode(element.Name)}</title>")
+                @if (element.Kind == ElementKind.Store)
+                {
+                    <rect x="@element.Left" y="@element.Top" width="@ThreatModelLayout.ElementWidth" height="@ThreatModelLayout.ElementHeight" fill="#ffffff" />
+                    <path d="M@(element.Left) @(element.Top)h@(ThreatModelLayout.ElementWidth)M@(element.Left) @(element.Top + ThreatModelLayout.ElementHeight)h@(ThreatModelLayout.ElementWidth)" stroke="@stroke" stroke-width="@(strokeWidth + 1)" />
+                }
+                else
+                {
+                    <rect x="@element.Left" y="@element.Top" width="@ThreatModelLayout.ElementWidth" height="@ThreatModelLayout.ElementHeight" rx="@(element.Kind == ElementKind.Process ? 27 : 2)" fill="@(element.Kind == ElementKind.Certificate ? "#e6f2f8" : "#ffffff")" stroke="@stroke" stroke-width="@strokeWidth" />
+                }
+                @Text(element.Left + ThreatModelLayout.ElementWidth / 2, element.Top + (element.ShortLines.Count > 1 ? 17 : 23), Shorten(element.Name, 23), 13, "#181d23", 600, "middle")
+                @for (int index = 0; index < element.ShortLines.Count; index++)
+                {
+                    int lineTop = element.ShortLines.Count > 1 ? 32 + index * 14 : 40;
+                    @Text(element.Left + ThreatModelLayout.ElementWidth / 2, element.Top + lineTop, Shorten(element.ShortLines[index], 30), 11, "#56616f", 400, "middle")
+                }
+                @if (GetProvenCount(element.Key) is int provenCount and > 0)
+                {
+                    <rect x="@(element.Left + ThreatModelLayout.ElementWidth - 26)" y="@(element.Top - 9)" width="24" height="18" rx="9" fill="#9e0a17" />
+                    @Text(element.Left + ThreatModelLayout.ElementWidth - 14, element.Top + 4, provenCount.ToString(), 11, "#ffffff", 600, "middle")
+                }
+            </g>
+        }
+    </svg>
+</div>
+
+@code {
+    public const string ElementID = "threat-diagram";
+
+    [Parameter, EditorRequired] public ThreatModel Model { get; set; } = null!;
+    [Parameter] public string? SelectedKey { get; set; }
+    [Parameter] public EventCallback<string> OnSelected { get; set; }
+
+    private List<DrawnFlow> _flows = [];
+    private int _width;
+    private int _height;
+
+    protected override void OnParametersSet()
+    {
+        _width = Model.Boundaries.Max(boundary => boundary.Left + boundary.Width) + 20;
+        _height = Model.Boundaries.Max(boundary => boundary.Top + boundary.Height) + (Model.UnreadAreas.Count > 0 ? 44 : 20);
+        _flows = Model.Flows.GroupBy(flow => flow.ToKey).SelectMany(DrawFlowsInto).ToList();
+    }
+
+    private List<DrawnFlow> DrawFlowsInto(IGrouping<string, DataFlow> incoming)
+    {
+        ThreatElement target = Model.GetElement(incoming.Key);
+        List<DataFlow> flows = incoming.OrderBy(flow => Model.GetElement(flow.FromKey).Top).ToList();
+        List<DrawnFlow> drawn = [];
+        for (int index = 0; index < flows.Count; index++)
+        {
+            ThreatElement source = Model.GetElement(flows[index].FromKey);
+            int startX = source.Left + ThreatModelLayout.ElementWidth;
+            int startY = source.Top + ThreatModelLayout.ElementHeight / 2;
+            // Each line gets its own height and its own place for the number, so none cover each other.
+            int endY = target.Top + (index + 1) * ThreatModelLayout.ElementHeight / (flows.Count + 1);
+            int numberOffset = 26 + index % 5 * 23;
+            if (source.Left == target.Left)
+            {
+                int side = startX + 48;
+                string around = $"M{startX} {startY}C{side} {startY} {side} {endY} {startX + 3} {endY}";
+                drawn.Add(new DrawnFlow(flows[index], around, startX + 37, (startY + endY) / 2));
+                continue;
+            }
+            int endX = target.Left - 2;
+            int bendX = Math.Min(startX + 130, endX - 20);
+            int middleX = (startX + bendX) / 2;
+            string path = $"M{startX} {startY}C{middleX} {startY} {middleX} {endY} {bendX} {endY}H{endX}";
+            drawn.Add(new DrawnFlow(flows[index], path, endX - numberOffset, endY));
+        }
+        return drawn;
+    }
+
+    private async Task SelectWithKeyAsync(KeyboardEventArgs pressed, string key)
+    {
+        if (pressed.Key is "Enter" or " ")
+        {
+            await OnSelected.InvokeAsync(key);
+        }
+    }
+
+    private int GetProvenCount(string key)
+    {
+        return Model.Threats.Count(threat => threat.SubjectKey == key && !threat.IsQuestion);
+    }
+
+    private string IsSelected(string key)
+    {
+        return SelectedKey == key ? "true" : "false";
+    }
+
+    private static string Shorten(string text, int longest)
+    {
+        return text.Length <= longest ? text : text[..(longest - 1)].TrimEnd() + "…";
+    }
+
+    // Razor reads <text> as its own keyword, so these are written by hand and encoded here.
+    private static MarkupString Text(int x, int y, string content, int size, string color, int weight, string anchor = "start")
+    {
+        return (MarkupString)$"<text x=\"{x}\" y=\"{y}\" font-size=\"{size}\" fill=\"{color}\" font-weight=\"{weight}\" text-anchor=\"{anchor}\">{WebUtility.HtmlEncode(content)}</text>";
+    }
+
+    private class DrawnFlow
+    {
+        public DataFlow Flow { get; }
+        public string Path { get; }
+        public int BadgeX { get; }
+        public int BadgeY { get; }
+
+        public DrawnFlow(DataFlow flow, string path, int badgeX, int badgeY)
+        {
+            Flow = flow;
+            Path = path;
+            BadgeX = badgeX;
+            BadgeY = badgeY;
+        }
+    }
+}

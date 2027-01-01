@@ -1,0 +1,33 @@
+@page "/findings"
+@inherits ReportPage
+
+<PageHeader Title="Findings" Text="Settings worth fixing, worst first." />
+@if (Report == null)
+{
+    <NothingOpen />
+    return;
+}
+<div class="buttons" role="group" aria-label="Filter by area">
+    <button class="btn plain" aria-pressed="@(_area == null ? "true" : "false")" @onclick="() => _area = null">All, @Report.Findings.Count</button>
+    @foreach (IGrouping<string, Finding> area in Report.Findings.GroupBy(finding => finding.Area).OrderBy(area => area.Key))
+    {
+        <button class="btn plain" aria-pressed="@(_area == area.Key ? "true" : "false")" @onclick="() => _area = area.Key">@area.Key, @area.Count()</button>
+    }
+</div>
+<div class="card rows">
+    @foreach (Finding finding in Report.Findings.Where(finding => _area == null || finding.Area == _area))
+    {
+        <div class="row" @key="finding.Key">
+            <SeverityBadge Severity="finding.Severity" />
+            <div><strong>@finding.Title</strong><br /><small>@finding.Reason</small><br /><small class="fix">Fix: @finding.Fix</small></div>
+        </div>
+    }
+    @if (Report.Findings.Count == 0)
+    {
+        <p>Nothing found in the areas that were scanned.</p>
+    }
+</div>
+
+@code {
+    private string? _area;
+}

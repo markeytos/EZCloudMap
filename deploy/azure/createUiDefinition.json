@@ -1,0 +1,136 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/0.1.2-preview/CreateUIDefinition.MultiVm.json#",
+  "handler": "Microsoft.Azure.CreateUIDef",
+  "version": "0.1.2-preview",
+  "parameters": {
+    "config": {
+      "isWizard": false,
+      "basics": {
+        "description": "EZCloudMap scans your tenant every hour with read-only access and alerts you when access, apps, network rules or monitoring change. Everything stays in your subscription. Keytos has no access to it.",
+        "location": {
+          "toolTip": "Where the scans and logs are stored.",
+          "resourceTypes": ["Microsoft.Web/serverfarms", "Microsoft.Storage/storageAccounts", "Microsoft.KeyVault/vaults"],
+          "allowedValues": [
+            "australiaeast", "australiasoutheast", "austriaeast", "belgiumcentral", "brazilsouth", "canadacentral",
+            "canadaeast", "centralindia", "centralus", "eastasia", "eastus", "eastus2",
+            "francecentral", "francesouth", "germanynorth", "germanywestcentral", "indonesiacentral", "israelcentral",
+            "italynorth", "japaneast", "japanwest", "jioindiacentral", "jioindiawest", "koreacentral",
+            "koreasouth", "malaysiawest", "mexicocentral", "newzealandnorth", "northcentralus", "northeurope",
+            "norwayeast", "norwaywest", "polandcentral", "southafricanorth", "southafricawest", "southcentralus",
+            "southeastasia", "southindia", "spaincentral", "swedencentral", "switzerlandnorth", "switzerlandwest",
+            "taiwannorth", "uaecentral", "uaenorth", "uksouth", "ukwest", "westcentralus",
+            "westeurope", "westus", "westus2", "westus3"
+          ]
+        }
+      }
+    },
+    "basics": [],
+    "steps": [
+      {
+        "name": "alerts",
+        "label": "Alerts and history",
+        "elements": [
+          {
+            "name": "alertEmail",
+            "type": "Microsoft.Common.TextBox",
+            "label": "Send alerts to",
+            "placeholder": "security@example.com",
+            "toolTip": "Azure sends this address a code. Enter it within 30 minutes, or the alerts may never arrive. A shared mailbox works best. You can add people, Teams or a webhook to the action group later.",
+            "constraints": {
+              "required": true,
+              "regex": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+              "validationMessage": "Enter one email address."
+            }
+          },
+          {
+            "name": "lowestAlertSeverity",
+            "type": "Microsoft.Common.DropDown",
+            "label": "Alert me about",
+            "defaultValue": "Medium and worse",
+            "toolTip": "Smaller changes still show up on the site.",
+            "constraints": {
+              "required": true,
+              "allowedValues": [
+                { "label": "Critical only", "value": "Critical" },
+                { "label": "High and worse", "value": "High" },
+                { "label": "Medium and worse", "value": "Medium" },
+                { "label": "Every change", "value": "Low" }
+              ]
+            }
+          },
+          {
+            "name": "historyDays",
+            "type": "Microsoft.Common.DropDown",
+            "label": "Protect history for",
+            "defaultValue": "1 year",
+            "toolTip": "During this time nobody can change or delete a scan or an approval.",
+            "constraints": {
+              "required": true,
+              "allowedValues": [
+                { "label": "90 days", "value": 90 },
+                { "label": "1 year", "value": 365 },
+                { "label": "3 years", "value": 1095 },
+                { "label": "7 years", "value": 2555 }
+              ]
+            }
+          },
+          {
+            "name": "logRetentionDays",
+            "type": "Microsoft.Common.DropDown",
+            "label": "Keep logs for",
+            "defaultValue": "90 days",
+            "toolTip": "Logs hold the text of each alert and who opened the storage, with readable names.",
+            "constraints": {
+              "required": true,
+              "allowedValues": [
+                { "label": "30 days", "value": 30 },
+                { "label": "90 days", "value": 90 },
+                { "label": "180 days", "value": 180 },
+                { "label": "1 year", "value": 365 }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "access",
+        "label": "Who can open it",
+        "elements": [
+          {
+            "name": "allowedIpRanges",
+            "type": "Microsoft.Common.TextBox",
+            "label": "Allowed IP addresses",
+            "placeholder": "203.0.113.0/24, 198.51.100.7",
+            "toolTip": "The public addresses your people come from, such as your office or VPN. Leave empty to allow any address. People always have to sign in and need a role as well.",
+            "constraints": {
+              "required": false,
+              "validations": [
+                {
+                  "regex": "^( *(((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(/([1-9]|[12][0-9]|3[0-2]))?|[0-9A-Fa-f]{0,4}(:[0-9A-Fa-f]{0,4}){2,7}(/([1-9][0-9]?|1[01][0-9]|12[0-8]))?) *(, *(((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(/([1-9]|[12][0-9]|3[0-2]))?|[0-9A-Fa-f]{0,4}(:[0-9A-Fa-f]{0,4}){2,7}(/([1-9][0-9]?|1[01][0-9]|12[0-8]))?) *)*)?$",
+                  "message": "Enter IP addresses or ranges with a comma between them, such as 203.0.113.0/24, 198.51.100.7."
+                }
+              ]
+            }
+          },
+          {
+            "name": "nextStep",
+            "type": "Microsoft.Common.InfoBox",
+            "visible": true,
+            "options": {
+              "icon": "Warning",
+              "text": "EZCloudMap watches nothing until you do one more step. After the install, someone who can give out tenant permissions downloads and runs Grant-EZCloudMapAccess.ps1. Until then nobody can open the site, and the hourly scans can't read your tenant, so you get no alerts about changes. The link and the exact command are in the outputs of the deployment."
+            }
+          }
+        ]
+      }
+    ],
+    "outputs": {
+      "location": "[location()]",
+      "alertEmail": "[steps('alerts').alertEmail]",
+      "lowestAlertSeverity": "[steps('alerts').lowestAlertSeverity]",
+      "historyDays": "[steps('alerts').historyDays]",
+      "logRetentionDays": "[steps('alerts').logRetentionDays]",
+      "allowedIpRanges": "[steps('access').allowedIpRanges]"
+    }
+  }
+}

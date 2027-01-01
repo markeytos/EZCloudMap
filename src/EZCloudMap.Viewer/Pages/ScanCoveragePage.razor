@@ -1,0 +1,75 @@
+@page "/scan-coverage"
+@inherits ReportPage
+@inject IMonitorService MonitorService
+@inject ISnackbar Snackbar
+
+<PageHeader Title="Scan coverage" Text="EZCloudMap can only read. It has no permission to change your resources." />
+@if (Report == null)
+{
+    <NothingOpen />
+}
+else
+{
+    <div class="card rows">
+        @foreach (ScanCoverage coverage in Report.Snapshot.Coverage)
+        {
+            <div class="row" @key="coverage.Area">
+                <span class="badge @(coverage.State == ScanCoverage.Complete ? "ok" : "medium")">@(coverage.State == ScanCoverage.Complete ? "Read" : coverage.State == ScanCoverage.Partial ? "Partly" : "Missing")</span>
+                <div><strong>@coverage.Area</strong><br /><small>Needs @GetPermission(coverage.Area)</small>
+                    @if (coverage.Detail != "")
+                    {
+                        <br /><small class="mono">@coverage.Detail</small>
+                    }
+                </div>
+            </div>
+        }
+    </div>
+}
+@if (MonitorService.Status?.UnwatchedAreas.Count > 0)
+{
+    <div class="card rows">
+        <h2>Not watched right now</h2>
+        <p>Changes here raise no alert, because the newest scan or the baseline lacks them.</p>
+        @foreach (ScanCoverage area in MonitorService.Status.UnwatchedAreas)
+        {
+            <div class="row" @key="area.Area"><span class="badge medium">Gap</span><div><strong>@area.Area</strong><br /><small>@area.Detail</small></div></div>
+        }
+    </div>
+}
+@if (MonitorService.IsConnected)
+{
+    <div class="card">
+        <h2>Scan now</h2>
+        <p>Scans run every hour. Last one: @(MonitorService.Status?.LastScan?.ToString("d MMM yyyy, HH:mm") ?? "none yet") UTC.</p>
+        <div><button class="btn plain" @onclick="StartScanAsync">Start a scan</button></div>
+    </div>
+}
+
+@code {
+    private async Task StartScanAsync()
+    {
+        try
+        {
+            string? problem = await MonitorService.StartScanAsync();
+            Snackbar.Add(problem ?? "The scan has started. Reload this page in a few minutes.", problem == null ? MudBlazor.Severity.Success : MudBlazor.Severity.Error);
+        }
+        catch (HttpRequestException)
+        {
+            Snackbar.Add("The monitor didn’t answer. Your session may have ended, so reload the page and try again.", MudBlazor.Severity.Error);
+        }
+    }
+
+    private static string GetPermission(string area)
+    {
+        return area switch
+        {
+            ScanAreas.Apps => "Application.Read.All in Microsoft Graph",
+            ScanAreas.Principals => "Directory.Read.All in Microsoft Graph",
+            ScanAreas.DirectoryRoles => "RoleManagement.Read.Directory in Microsoft Graph",
+            ScanAreas.EligibleDirectoryRoles => "RoleManagement.Read.Directory in Microsoft Graph, and Entra ID P2",
+            ScanAreas.EntraLogging => "the Reader role on /providers/microsoft.aadiam, which the access script can add",
+            ScanAreas.ConditionalAccess => "Policy.Read.All in Microsoft Graph",
+            _ => "the Reader role on each subscription",
+        };
+    }
+}

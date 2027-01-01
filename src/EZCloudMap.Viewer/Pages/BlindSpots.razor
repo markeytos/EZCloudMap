@@ -1,0 +1,62 @@
+@page "/blind-spots"
+@inherits ReportPage
+
+@if (Report == null)
+{
+    <PageHeader Title="Blind spots" Text="" />
+    <NothingOpen />
+    return;
+}
+<PageHeader Title="Blind spots" Text="@($"{(_blindSpots.UnreadAreas.Count > 0 ? "At least " : "")}{_blindSpots.Count} places where Sentinel has no log or no rule. Defender custom detections are not checked.")" />
+@if (_blindSpots.UnreadAreas.Count > 0)
+{
+    <div class="banner warn"><span>These areas couldn’t be read in full: @string.Join(", ", _blindSpots.UnreadAreas). There may be blind spots that are not shown here. <a href="scan-coverage">Scan coverage</a></span></div>
+}
+@if (!_blindSpots.HasSentinel)
+{
+    <div class="banner warn">No workspace with Sentinel was found in the subscriptions this scan could see.</div>
+}
+<div class="card">
+    <h2>What each subscription sends</h2>
+    <div class="scroll">
+        <table style="min-width:@(240 + _blindSpots.Subscriptions.Count * 130)px">
+            <thead><tr><th scope="col">Signal</th>@foreach (CloudNode subscription in _blindSpots.Subscriptions) {<th scope="col">@subscription.Name</th>}</tr></thead>
+            <tbody>
+                @foreach (SignalRow row in _blindSpots.Signals)
+                {
+                    <tr><td>@row.Signal</td>@foreach (SignalState state in row.States) {<td class="@GetClass(state)">@GetText(state)</td>}</tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+@if (_blindSpots.Quietened.Count > 0)
+{
+    <div class="card rows"><h2>Sentinel has been quietened</h2>@foreach (BlindSpot blindSpot in _blindSpots.Quietened) {@ShowRow(blindSpot)}</div>
+}
+@if (_blindSpots.Unwatched.Count > 0)
+{
+    <div class="card rows"><h2>No Sentinel rule is looking</h2>@foreach (BlindSpot blindSpot in _blindSpots.Unwatched) {@ShowRow(blindSpot)}</div>
+}
+
+@code {
+    private BlindSpotReport _blindSpots
+    {
+        get { return Report!.BlindSpots; }
+    }
+
+    private static RenderFragment ShowRow(BlindSpot blindSpot)
+    {
+        return @<div class="row"><SeverityBadge Severity="blindSpot.Severity" /><div><strong>@blindSpot.Title</strong><br /><small>@blindSpot.Detail</small></div></div>;
+    }
+
+    private static string GetText(SignalState state)
+    {
+        return state switch { SignalState.Yes => "✓ Yes", SignalState.No => "✕ No", SignalState.NotUsed => "Not used", _ => "? Can’t tell" };
+    }
+
+    private static string GetClass(SignalState state)
+    {
+        return state switch { SignalState.Yes => "good", SignalState.No => "bad", _ => "none" };
+    }
+}

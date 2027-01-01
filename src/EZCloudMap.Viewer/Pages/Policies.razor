@@ -1,0 +1,95 @@
+@page "/policies"
+@inherits ReportPage
+
+<PageHeader Title="Policies" Text="Management groups, Azure Policy, exemptions and locks." />
+@if (Report == null)
+{
+    <NothingOpen />
+    return;
+}
+<div class="card">
+    <table class="stack">
+        <thead><tr><th scope="col">Where</th><th scope="col">Policies set here</th><th scope="col">Exemptions</th><th scope="col">Locks</th></tr></thead>
+        <tbody>
+            @foreach (ScopeRow row in _rows)
+            {
+                <tr @key="row.Scope.ID">
+                    <td data-label="Where"><span class="tree">@(new string(' ', row.Depth * 4))@(row.Depth > 0 ? "└ " : "")<strong>@row.Scope.Name</strong></span></td>
+                    <td data-label="Policies"><span>@ShowPolicies(row.Scope)</span></td>
+                    <td data-label="Exemptions"><span>@ShowExemptions(row.Scope)</span></td>
+                    <td data-label="Locks"><span>@ListNames(row.Scope, NodeTypes.ResourceLock)</span></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    <small>Resource groups are listed only when something is set on them. Every scope also gets the policies above it.</small>
+</div>
+<div class="card rows">
+    <h2>Findings</h2>
+    @foreach (Finding finding in Report.Findings.Where(finding => finding.Area == FindingAreas.Management))
+    {
+        <div class="row" @key="finding.Key"><SeverityBadge Severity="finding.Severity" /><div><strong>@finding.Title</strong><br /><small>@finding.Reason</small></div></div>
+    }
+</div>
+
+@code {
+    private List<ScopeRow> _rows
+    {
+        get
+        {
+            List<ScopeRow> rows = [];
+            AddRows(rows, CloudIDs.RootScope, 0);
+            return rows;
+        }
+    }
+
+    private void AddRows(List<ScopeRow> rows, string parentID, int depth)
+    {
+        List<CloudNode> children = new List<string> { NodeTypes.ManagementGroup, NodeTypes.Subscription, NodeTypes.ResourceGroup }
+            .SelectMany(scopeType => Report!.Graph.GetChildren(parentID, scopeType))
+            .Where(scope => scope.ID != parentID && (scope.Type != NodeTypes.ResourceGroup || HasRules(scope)))
+            .OrderBy(scope => scope.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        foreach (CloudNode scope in children)
+        {
+            rows.Add(new ScopeRow(scope, depth));
+            AddRows(rows, scope.ID, depth + 1);
+        }
+    }
+
+    private bool HasRules(CloudNode scope)
+    {
+        return new List<string> { NodeTypes.PolicyAssignment, NodeTypes.PolicyExemption, NodeTypes.ResourceLock }
+            .Any(ruleType => Report!.Graph.GetChildren(scope.ID, ruleType).Count > 0);
+    }
+
+    private RenderFragment ShowPolicies(CloudNode scope)
+    {
+        List<CloudNode> policies = Report!.Graph.GetChildren(scope.ID, NodeTypes.PolicyAssignment);
+        return @<text>@if (policies.Count == 0) {<span class="none">None</span>} @foreach (CloudNode policy in policies) {<div>@policy.Name @if (policy.GetSetting(SettingNames.EnforcementMode) == "DoNotEnforce") {<span class="badge medium">Not enforced</span>}</div>}</text>;
+    }
+
+    private RenderFragment ShowExemptions(CloudNode scope)
+    {
+        List<CloudNode> exemptions = Report!.Graph.GetChildren(scope.ID, NodeTypes.PolicyExemption);
+        return @<text>@if (exemptions.Count == 0) {<span class="none">None</span>} @foreach (CloudNode exemption in exemptions) {<div>@exemption.Name <small>@(exemption.GetDate(SettingNames.ExpiresOn) is { } endsOn ? $"until {endsOn:d MMM yyyy}" : "no end date")</small></div>}</text>;
+    }
+
+    private string ListNames(CloudNode scope, string nodeType)
+    {
+        List<string> names = Report!.Graph.GetChildren(scope.ID, nodeType).Select(node => node.Name).ToList();
+        return names.Count == 0 ? "None" : string.Join(", ", names);
+    }
+
+    private class ScopeRow
+    {
+        public CloudNode Scope { get; }
+        public int Depth { get; }
+
+        public ScopeRow(CloudNode scope, int depth)
+        {
+            Scope = scope;
+            Depth = depth;
+        }
+    }
+}

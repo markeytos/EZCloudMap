@@ -1,0 +1,118 @@
+@page "/open-snapshot"
+@inject TenantState TenantState
+@inject NavigationManager Navigation
+@inject IMonitorService MonitorService
+@using EZCloudMap.Core.Services
+
+<PageHeader Title="Open a snapshot" Text="@(MonitorService.IsConnected ? "Snapshots stay in this browser tab. CA certificates you add are saved for everyone." : "See a map without installing anything. Files stay in this browser tab. Nothing is uploaded.")" />
+@if (_problem != null)
+{
+    <div class="banner warn" role="alert">@_problem</div>
+}
+<div class="files">
+    <div class="card">
+        <h2>1. Your snapshot</h2>
+        <div class="drop"><strong>@(_isReading ? "Reading…" : "Drop the file here, or choose it")</strong><InputFile OnChange="OpenCurrentAsync" accept=".json" aria-label="Choose a snapshot file" disabled="@_isReading" /></div>
+    </div>
+    <div class="card">
+        <h2>2. An older one, to compare</h2>
+        <div class="drop"><strong>Drop an older snapshot</strong><InputFile OnChange="OpenBaselineAsync" accept=".json" aria-label="Choose an older snapshot file" disabled="@_isReading" /></div>
+    </div>
+    <div class="card">
+        <h2>3. Your CA certificates</h2>
+        <div class="drop"><strong>Drop .cer or .pem files</strong><InputFile OnChange="AddCertificatesAsync" accept=".cer,.crt,.pem" multiple aria-label="Choose CA certificate files" disabled="@_isReading" /></div>
+        <small>@(TenantState.IsSample ? 0 : TenantState.TrustedCACount) added</small>
+    </div>
+</div>
+<div class="buttons">
+    @if (TenantState.Report != null && !TenantState.IsSample)
+    {
+        <a class="btn" href="">Go to the overview</a>
+    }
+    <button class="btn plain" @onclick="OpenSample">Open the sample tenant</button>
+</div>
+<div class="card">
+    <h2>Make a snapshot of your tenant</h2>
+    <p>Sign in with an account that has Reader on the subscriptions, then run:</p>
+    <pre>az login
+dotnet tool install -g EZCloudMap
+ezcloudmap scan --out my-tenant.json</pre>
+    <small>Add <code>--redact</code> to replace names, IDs and addresses before you share the file.</small>
+</div>
+
+@code {
+    private const long LargestSnapshot = 512L * 1024 * 1024;
+    private const long LargestCertificate = 1024 * 1024;
+    private string? _problem;
+    private bool _isReading;
+
+    private Task OpenCurrentAsync(InputFileChangeEventArgs chosen)
+    {
+        return ReadAsync(async () => TenantState.OpenCurrent(await ReadSnapshotAsync(chosen.File)));
+    }
+
+    private Task OpenBaselineAsync(InputFileChangeEventArgs chosen)
+    {
+        return ReadAsync(async () =>
+        {
+            TenantState.OpenBaseline(await ReadSnapshotAsync(chosen.File));
+            Navigation.NavigateTo("changes");
+        });
+    }
+
+    private Task AddCertificatesAsync(InputFileChangeEventArgs chosen)
+    {
+        return ReadAsync(async () =>
+        {
+            foreach (IBrowserFile certificateFile in chosen.GetMultipleFiles(50))
+            {
+                using MemoryStream content = new();
+                using Stream fileStream = certificateFile.OpenReadStream(LargestCertificate);
+                await fileStream.CopyToAsync(content);
+                if (!CertificateInspector.IsCACertificate(content.ToArray()))
+                {
+                    throw new InvalidDataException($"{certificateFile.Name} is not a CA certificate.");
+                }
+                if (MonitorService.Status?.CanApprove == true)
+                {
+                    string? problem = await MonitorService.AddTrustedCAAsync(content.ToArray());
+                    if (problem != null)
+                    {
+                        throw new InvalidDataException(problem);
+                    }
+                }
+                TenantState.AddTrustedCA(content.ToArray());
+            }
+        });
+    }
+
+    private static async Task<Snapshot> ReadSnapshotAsync(IBrowserFile snapshotFile)
+    {
+        using Stream fileStream = snapshotFile.OpenReadStream(LargestSnapshot);
+        return await SnapshotSerializer.DeserializeAsync(fileStream);
+    }
+
+    private async Task ReadAsync(Func<Task> read)
+    {
+        _problem = null;
+        _isReading = true;
+        try
+        {
+            await read();
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or HttpRequestException)
+        {
+            _problem = ex.Message;
+        }
+        finally
+        {
+            _isReading = false;
+        }
+    }
+
+    private void OpenSample()
+    {
+        TenantState.OpenSample();
+        Navigation.NavigateTo("");
+    }
+}

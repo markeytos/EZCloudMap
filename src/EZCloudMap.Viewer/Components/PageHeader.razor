@@ -1,0 +1,14 @@
+<PageTitle>@Title, EZCloudMap</PageTitle>
+<div class="head">
+    <div>
+        <h1 tabindex="-1">@Title</h1>
+        <p>@Text</p>
+    </div>
+    @ChildContent
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

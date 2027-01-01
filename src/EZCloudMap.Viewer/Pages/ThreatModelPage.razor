@@ -1,0 +1,188 @@
+@page "/threat-model"
+@inherits ReportPage
+@inject IJSRuntime JavaScript
+@using EZCloudMap.Core.Threats
+@using Microsoft.JSInterop
+
+<PageHeader Title="Threat model" Text="A data flow diagram made from the scan, with the threats to talk through. Select anything in it to see only its threats.">
+    @if (_model != null)
+    {
+        <div class="buttons">
+            <button class="btn plain" @onclick="SavePictureAsync">Save picture</button>
+            <button class="btn plain" @onclick="SaveMarkdownAsync">Save as Markdown</button>
+            <button class="btn plain" @onclick="SaveForThreatDragonAsync">Save for Threat Dragon</button>
+        </div>
+    }
+</PageHeader>
+@if (Report == null)
+{
+    <NothingOpen />
+    return;
+}
+@if (_model == null)
+{
+    <div class="banner warn">This scan holds no resources to draw. If that is a surprise, look at <a href="scan-coverage">Scan coverage</a>.</div>
+    return;
+}
+@if (_model.UnreadAreas.Count > 0)
+{
+    <div class="banner warn"><span>@_model.DescribeUnread() <a href="scan-coverage">Scan coverage</a></span></div>
+}
+<div class="find">
+    <MudSelect T="CloudNode" Label="Subscription or resource group" Variant="Variant.Outlined" Margin="Margin.Dense" Value="_model.Scope" ValueChanged="Show" ToStringFunc="Describe">
+        @foreach (CloudNode scope in _scopes)
+        {
+            <MudSelectItem T="CloudNode" Value="scope">@Describe(scope)</MudSelectItem>
+        }
+    </MudSelect>
+</div>
+<div class="card">
+    <ThreatDiagram Model="_model" SelectedKey="@_selectedKey" OnSelected="Select" />
+    <small>Dashed boxes are trust boundaries. Blue boxes are certificates, rectangles are people and apps, rounded boxes are services, and two lines mark a data store. Red numbers count what the scan found. @(_model.HiddenCount > 0 ? $"{_model.HiddenCount} more items are not drawn. Pick a resource group to see less at once." : "")</small>
+</div>
+<div class="card">
+    <h2>Flows</h2>
+    @if (_model.Flows.Count == 0)
+    {
+        <p>@_model.DescribeNoFlows()</p>
+    }
+    else
+    {
+        <table class="stack">
+            <thead><tr><th scope="col">Number</th><th scope="col">From</th><th scope="col">To</th><th scope="col">What</th></tr></thead>
+            <tbody>
+                @foreach (DataFlow flow in _model.Flows.Where(flow => _selectedKey == null || flow.Key == _selectedKey || flow.FromKey == _selectedKey || flow.ToKey == _selectedKey))
+                {
+                    <tr @key="flow.Key"><td data-label="Number"><span>@flow.Number</span></td><td data-label="From"><span>@_model.GetElement(flow.FromKey).Name</span></td><td data-label="To"><span>@_model.GetElement(flow.ToKey).Name</span></td><td data-label="What"><span>@flow.Label</span></td></tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+@if (_selectedKey != null)
+{
+    <div class="banner"><span>Showing only @_selectedName.</span><button class="btn plain" @onclick="() => Select(null)">Show everything</button></div>
+}
+<div class="buttons" role="group" aria-label="Filter by category">
+    <button class="btn plain" aria-pressed="@(_category == null ? "true" : "false")" @onclick="() => _category = null">All, @_selectedThreats.Count</button>
+    @foreach (ThreatCategory category in Enum.GetValues<ThreatCategory>())
+    {
+        <button class="btn plain" aria-pressed="@(_category == category ? "true" : "false")" @onclick="() => _category = category">@ThreatCategories.GetName(category), @_selectedThreats.Count(threat => threat.Category == category)</button>
+    }
+</div>
+<div class="card rows">
+    <h2>Found by the scan</h2>
+    @foreach (Threat threat in _shownThreats.Where(threat => !threat.IsQuestion))
+    {
+        <div class="row" @key="threat.Number"><SeverityBadge Severity="threat.Severity!.Value" /><div><strong>@threat.Title</strong><br /><small>@threat.Reason</small><br /><small class="fix">Fix: @threat.Fix</small></div><small>@ThreatCategories.GetName(threat.Category)</small></div>
+    }
+    @if (_shownThreats.All(threat => threat.IsQuestion))
+    {
+        <p>@_model.DescribeNoThreats()</p>
+    }
+</div>
+<div class="card rows">
+    <h2>Questions for your team</h2>
+    <p>The scan can’t answer these. Save the model for Threat Dragon to write down your answers.</p>
+    @foreach (Threat threat in _shownThreats.Where(threat => threat.IsQuestion))
+    {
+        <div class="row" @key="threat.Number"><span class="badge low">Ask</span><div><strong>@threat.Title</strong><br /><small>@threat.Reason</small><br /><small class="fix">What helps: @threat.Fix</small></div><small>@ThreatCategories.GetName(threat.Category)</small></div>
+    }
+</div>
+
+@code {
+    private List<CloudNode> _scopes = [];
+    private ThreatModel? _model;
+    private string? _selectedKey;
+    private string _selectedName = "";
+    private ThreatCategory? _category;
+
+    private List<Threat> _selectedThreats
+    {
+        get { return _model!.Threats.Where(threat => _selectedKey == null || threat.SubjectKey == _selectedKey).ToList(); }
+    }
+
+    private List<Threat> _shownThreats
+    {
+        get { return _selectedThreats.Where(threat => _category == null || threat.Category == _category).ToList(); }
+    }
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        ShowRiskiestScope();
+    }
+
+    protected override void OnTenantChanged()
+    {
+        ShowRiskiestScope();
+        base.OnTenantChanged();
+    }
+
+    private void ShowRiskiestScope()
+    {
+        _model = null;
+        _scopes = Report?.ThreatModels.GetScopes() ?? [];
+        CloudNode? riskiestScope = Report?.ThreatModels.FindRiskiestScope();
+        if (riskiestScope != null)
+        {
+            Show(riskiestScope);
+        }
+    }
+
+    private void Show(CloudNode? scope)
+    {
+        if (scope != null)
+        {
+            _model = Report!.ThreatModels.Build(scope);
+            Select(null);
+        }
+    }
+
+    private void Select(string? key)
+    {
+        _selectedKey = key == _selectedKey ? null : key;
+        DataFlow? flow = _model!.Flows.Find(flow => flow.Key == _selectedKey);
+        _selectedName = flow != null ? $"flow {flow.Number}"
+            : _selectedKey != null ? _model.GetElement(_selectedKey).Name
+            : "";
+    }
+
+    private string Describe(CloudNode? scope)
+    {
+        if (scope == null)
+        {
+            return "";
+        }
+        return scope.Type == NodeTypes.Subscription
+            ? $"{scope.Name}, whole subscription"
+            : $"{scope.Name}, in {Report!.Graph.GetSubscriptionName(scope.ID)}";
+    }
+
+    private Task SaveMarkdownAsync()
+    {
+        return SaveAsync("saveText", GetFileName("md"), "text/markdown", ThreatModelMarkdown.Write(_model!));
+    }
+
+    private Task SaveForThreatDragonAsync()
+    {
+        return SaveAsync("saveText", GetFileName("json"), "application/json", ThreatDragonFile.Write(_model!));
+    }
+
+    private Task SavePictureAsync()
+    {
+        return SaveAsync("saveDrawing", GetFileName("svg"), ThreatDiagram.ElementID);
+    }
+
+    private async Task SaveAsync(string functionName, params object[] arguments)
+    {
+        await using IJSObjectReference module = await JavaScript.InvokeAsync<IJSObjectReference>("import", "./js/download.js");
+        await module.InvokeVoidAsync(functionName, arguments);
+    }
+
+    private string GetFileName(string extension)
+    {
+        string safeName = new(_model!.Scope.Name.Select(letter => char.IsLetterOrDigit(letter) ? letter : '-').ToArray());
+        return $"threat-model-{safeName}.{extension}";
+    }
+}

@@ -1,0 +1,75 @@
+namespace EZCloudMap.Core.Models;
+
+public static class SettingNames
+{
+    public const string ResourceType = "resourceType";
+    public const string Location = "location";
+    public const string Kind = "kind";
+    public const string PublicNetworkAccess = "publicNetworkAccess";
+    public const string DefaultAction = "networkDefaultAction";
+    public const string AllowedIPRanges = "allowedIPRanges";
+    public const string LocalAuthDisabled = "localAuthDisabled";
+    public const string MinimumTls = "minimumTls";
+    public const string RbacAuthorization = "rbacAuthorization";
+    public const string PurgeProtection = "purgeProtection";
+    public const string AnonymousAccess = "anonymousAccess";
+    public const string SharedKeyAccess = "sharedKeyAccess";
+    public const string EntraSignIn = "entraSignIn";
+    public const string TemplateDeployment = "templateDeployment";
+    public const string EntraOnlySignIn = "entraOnlySignIn";
+    public const string PrivateCluster = "privateCluster";
+    public const string AdminUser = "adminUser";
+    public const string PublicIPAddress = "publicIPAddress";
+    public const string InboundRules = "inboundRules";
+    public const string SubnetsWithoutRules = "subnetsWithoutRules";
+    public const string Subnets = "subnets";
+    public const string SubnetID = "subnetID";
+    public const string NetworkSecurityGroup = "networkSecurityGroup";
+    public const string Actions = "actions";
+    public const string NotActions = "notActions";
+    public const string DataActions = "dataActions";
+    public const string NotDataActions = "notDataActions";
+    public const string CustomRole = "customRole";
+    public const string RoleDefinitionID = "roleDefinitionID";
+    public const string Condition = "condition";
+    public const string DirectoryScope = "directoryScope";
+    // The one app that a limited Entra role covers.
+    public const string ScopedApp = "scopedApp";
+    public const string ScopedGroup = "scopedGroup";
+    public const string RoleAssignable = "roleAssignable";
+    public const string HiddenMembers = "hiddenMembers";
+    public const string CreatedOn = "createdOn";
+    public const string UserType = "userType";
+    public const string Enabled = "enabled";
+    public const string AppID = "appID";
+    public const string ForeignApp = "foreignApp";
+    public const string CredentialType = "credentialType";
+    public const string Subject = "subject";
+    public const string Issuer = "issuer";
+    public const string Thumbprint = "thumbprint";
+    public const string Certificate = "certificate";
+    // Only in redacted snapshots, which no longer hold the certificate itself.
+    public const string RedactedOrigin = "redactedOrigin";
+    public const string RedactedKey = "redactedKey";
+    public const string StartsOn = "startsOn";
+    public const string ExpiresOn = "expiresOn";
+    public const string Hint = "hint";
+    public const string Permissions = "permissions";
+    public const string PolicyName = "policyName";
+    public const string PolicyRules = "policyRules";
+    public const string EnforcementMode = "enforcementMode";
+    public const string Category = "category";
+    public const string Level = "level";
+    public const string WorkspaceID = "workspaceID";
+    public const string Categories = "categories";
+    public const string Tier = "tier";
+    public const string Severity = "severity";
+    public const string Query = "query";
+    public const string Frequency = "frequency";
+    public const string Threshold = "threshold";
+    public const string ClosesIncidents = "closesIncidents";
+    public const string LastRow = "lastRow";
+    public const string SentinelEnabled = "sentinelEnabled";
+    public const string State = "state";
+    public const string TrustedCertificates = "trustedCertificates";
+}

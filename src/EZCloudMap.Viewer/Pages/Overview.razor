@@ -1,0 +1,112 @@
+@page "/"
+@inherits ReportPage
+@inject IMonitorService MonitorService
+
+@if (Report == null)
+{
+    <PageHeader Title="Overview" Text="" />
+    <NothingOpen />
+    return;
+}
+<PageHeader Title="@Report.Snapshot.TenantName" Text="@_counts">
+    <small>Scanned @Report.Snapshot.ScannedAt.ToString("d MMM yyyy, HH:mm") UTC@(Report.Baseline == null ? "" : $". Compared with {Report.Baseline.Snapshot.ScannedAt:d MMM yyyy}")</small>
+</PageHeader>
+<div class="tiles">
+    <a href="changes">Changes to review<b class="@(_openChanges.Count > 0 ? "bad" : null)">@(Report.Baseline == null ? "–" : _openChanges.Count)</b><small>@(Report.Baseline == null ? "open an older snapshot to compare" : "since the baseline")</small></a>
+    <a href="blind-spots">Blind spots<b class="@(Report.BlindSpots.GetShortCount() != "0" ? "bad" : null)">@Report.BlindSpots.GetShortCount()</b><small>@(Report.BlindSpots.UnreadAreas.Count > 0 ? "not every log setting could be read" : "no log, or no Sentinel rule")</small></a>
+    <a href="network">Public resources<b>@Report.Exposures.Count(exposure => exposure.IsPublic)</b><small>@Report.Exposures.Count(exposure => exposure.OpenManagementPorts.Count > 0) with a sign-in port open to all</small></a>
+    <a href="apps">App credentials not from a known CA<b>@_unknownCredentials of @_stealableCredentials</b><small>secrets, self-signed, unknown</small></a>
+</div>
+<div class="card">
+    <h2>Shortest way in from the internet</h2>
+    @if (_wayIn.Count == 0)
+    {
+        <p>No route found from an open sign-in port to data, secrets or the tenant. This only covers what was scanned.</p>
+    }
+    else
+    {
+        <div class="chain">
+            @foreach (MapBox box in _wayIn)
+            {
+                @if (box != _wayIn[0])
+                {
+                    <text>→</text>
+                }
+                <span class="@(box == _wayIn[0] || box == _wayIn[^1] ? "risky" : null)">@box.Title, @box.Subtitle</span>
+            }
+        </div>
+        <div><a class="btn plain" href="access-map">Show on the map</a></div>
+    }
+</div>
+<div class="two">
+    <div class="card rows">
+        <h2>@(Report.Baseline == null ? "Fix these first" : "Changes to review first")</h2>
+        @if (Report.Baseline == null)
+        {
+            @foreach (Finding finding in Report.Findings.Take(5))
+            {
+                <div class="row"><SeverityBadge Severity="finding.Severity" /><div><strong>@finding.Title</strong><br /><small>@finding.Reason</small></div></div>
+            }
+        }
+        else
+        {
+            @foreach (TenantChange change in _openChanges.Take(5))
+            {
+                <div class="row"><SeverityBadge Severity="change.Severity" /><div>@change.Title<br /><small>@change.Detail</small></div><small>Sentinel saw it: @Report.BlindSpotAnalyzer.WouldSentinelSee(change).Answer</small></div>
+            }
+            @if (_openChanges.Count == 0)
+            {
+                <p>Nothing to review. Everything matches the baseline.</p>
+            }
+        }
+    </div>
+    <div class="card">
+        <h2>What this scan could see</h2>
+        @foreach (ScanCoverage coverage in Report.Snapshot.Coverage)
+        {
+            <div class="cover"><span>@coverage.Area</span><span class="@(coverage.State == ScanCoverage.Complete ? "good" : "bad")">@coverage.State</span></div>
+        }
+        <small>Areas that could not be read are never shown as clean. <a href="scan-coverage">Details</a></small>
+    </div>
+</div>
+
+@code {
+    private string _counts = "";
+    private List<MapBox> _wayIn = [];
+    private List<TenantChange> _openChanges = [];
+    private int _unknownCredentials;
+    private int _stealableCredentials;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        Prepare();
+    }
+
+    protected override void OnTenantChanged()
+    {
+        Prepare();
+        base.OnTenantChanged();
+    }
+
+    private void Prepare()
+    {
+        if (Report == null)
+        {
+            return;
+        }
+        int subscriptionCount = Report.Graph.GetNodes(NodeTypes.Subscription).Count;
+        int resourceCount = Report.Graph.GetNodes(NodeTypes.Resource).Count;
+        int identityCount = Report.Snapshot.Nodes.Count(node => NodeTypes.IsPrincipal(node.Type));
+        _counts = $"{subscriptionCount} subscriptions, {resourceCount} resources, {identityCount} identities with access";
+        _wayIn = Report.Maps.FindShortestWayIn();
+        _openChanges = Report.Changes
+            .Where(change => !MonitorService.Approvals.Any(approval => approval.ChangeKey == change.Key))
+            .ToList();
+        List<AppCredential> stealable = Report.Credentials
+            .Where(credential => !credential.IsExpired && credential.CredentialType != CredentialTypes.Federated)
+            .ToList();
+        _stealableCredentials = stealable.Count;
+        _unknownCredentials = stealable.Count(credential => !credential.IsFromTrustedCA);
+    }
+}

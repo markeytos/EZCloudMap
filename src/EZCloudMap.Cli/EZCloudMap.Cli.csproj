@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>ezcloudmap</AssemblyName>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>ezcloudmap</ToolCommandName>
+    <PackageId>EZCloudMap</PackageId>
+    <Description>Maps who can access what in an Azure tenant. Read-only.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Azure.Identity" Version="1.21.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="10.0.16" />
+    <PackageReference Include="System.CommandLine" Version="3.0.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../EZCloudMap.Monitoring/EZCloudMap.Monitoring.csproj" />
+  </ItemGroup>
+</Project>

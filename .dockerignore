@@ -1,0 +1,9 @@
+*
+!global.json
+!Directory.Build.props
+!LICENSE
+!src/EZCloudMap.Core
+!src/EZCloudMap.Monitoring
+!src/EZCloudMap.Cli
+**/bin
+**/obj

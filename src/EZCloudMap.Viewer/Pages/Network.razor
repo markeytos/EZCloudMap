@@ -1,0 +1,83 @@
+@page "/network"
+@inherits ReportPage
+
+<PageHeader Title="Network" Text="What is reachable from outside, and what has a private link. Based on settings, not a port scan." />
+@if (Report == null)
+{
+    <NothingOpen />
+    return;
+}
+<div class="card">
+    <table class="stack">
+        <thead><tr><th scope="col">Resource</th><th scope="col">Public</th><th scope="col">Allowed from</th><th scope="col">Private link</th><th scope="col">Finding</th></tr></thead>
+        <tbody>
+            @foreach (NetworkExposure exposure in Report.Exposures.OrderByDescending(GetWorst).ThenBy(exposure => exposure.IsKnown).ThenByDescending(exposure => exposure.IsPublic).ThenBy(exposure => exposure.Resource.Name))
+            {
+                <tr @key="exposure.Resource.ID">
+                    <td data-label="Resource"><span><span class="mono">@exposure.Resource.Name</span><small>@ResourceTypes.GetFriendlyName(exposure.Resource.GetSetting(SettingNames.ResourceType)), @Report.Graph.GetSubscriptionName(exposure.Resource.ID)</small></span></td>
+                    <td data-label="Public"><span>@(!exposure.IsKnown ? "Not known" : exposure.IsPublic ? "Yes" : "No")</span></td>
+                    <td data-label="Allowed from"><span>@exposure.AllowedFrom</span></td>
+                    <td data-label="Private link"><span>@(exposure.HasPrivateLink ? "Yes" : "No")</span></td>
+                    <td data-label="Finding">@ShowFinding(exposure.Resource.ID)</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+<div class="card">
+    <h2>Private networks</h2>
+    @if (_networks.Count == 0)
+    {
+        <p>No virtual networks in this snapshot.</p>
+    }
+    else
+    {
+        <table class="stack">
+            <thead><tr><th scope="col">Network</th><th scope="col">Connected to</th><th scope="col">Private links</th><th scope="col">Network rules</th></tr></thead>
+            <tbody>
+                @foreach (CloudNode network in _networks)
+                {
+                    List<string> openSubnets = network.GetList(SettingNames.SubnetsWithoutRules);
+                    <tr @key="network.ID">
+                        <td data-label="Network"><span><span class="mono">@network.Name</span><small>@Report.Graph.GetSubscriptionName(network.ID)</small></span></td>
+                        <td data-label="Connected to"><span>@ListTargets(network.ID, EdgeKinds.Peering)</span></td>
+                        <td data-label="Private links"><span>@ListTargets(network.ID, EdgeKinds.PrivateLink)</span></td>
+                        <td data-label="Network rules"><span>@(openSubnets.Count == 0 ? "All subnets covered" : $"{openSubnets.Count} of {network.GetList(SettingNames.Subnets).Count} subnets have none")</span></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    private List<CloudNode> _networks
+    {
+        get { return Report!.Graph.GetResources(ResourceTypes.VirtualNetwork).OrderBy(network => network.Name).ToList(); }
+    }
+
+    private Finding? FindWorst(string resourceID)
+    {
+        return Report!.Findings.FirstOrDefault(finding => finding.Area == FindingAreas.Network && finding.NodeID == resourceID);
+    }
+
+    private int GetWorst(NetworkExposure exposure)
+    {
+        Finding? finding = FindWorst(exposure.Resource.ID);
+        return finding == null ? -1 : (int)finding.Severity;
+    }
+
+    private RenderFragment ShowFinding(string resourceID)
+    {
+        Finding? finding = FindWorst(resourceID);
+        return finding == null
+            ? @<span class="none">None</span>
+            : @<span><SeverityBadge Severity="finding.Severity" /> @finding.Title</span>;
+    }
+
+    private string ListTargets(string networkID, string edgeKind)
+    {
+        List<string> names = Report!.Graph.GetOutgoing(networkID, edgeKind).Select(edge => Report.Graph.GetName(edge.To)).ToList();
+        return names.Count == 0 ? "None" : string.Join(", ", names);
+    }
+}

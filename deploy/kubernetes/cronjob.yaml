@@ -1,0 +1,72 @@
+# Runs the monitor every hour. Replace every value in <angle brackets>.
+# docs/monitor.md explains the identity, the storage account and the key it needs.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ezcloudmap
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ezcloudmap
+  namespace: ezcloudmap
+  annotations:
+    azure.workload.identity/client-id: <client ID of the managed identity>
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ezcloudmap-monitor
+  namespace: ezcloudmap
+spec:
+  schedule: "17 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # A failed scan is not repeated. The next hour reports whatever this one missed.
+      backoffLimit: 0
+      # Forbid would let one stuck run block every later one.
+      activeDeadlineSeconds: 3300
+      template:
+        metadata:
+          labels:
+            app: ezcloudmap-monitor
+            azure.workload.identity/use: "true"
+        spec:
+          serviceAccountName: ezcloudmap
+          # The monitor never talks to the cluster. Workload identity adds its own token.
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1654
+            runAsGroup: 1654
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: monitor
+              image: ghcr.io/<owner>/ezcloudmap:<version>
+              # For Azure Government, add --cloud and usgov, and use that cloud's storage and vault addresses.
+              args:
+                - monitor
+                - --container
+                - https://<storage account>.blob.core.windows.net/history
+                - --encryption-key
+                - https://<key vault>.vault.azure.net/keys/<key name>
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                limits:
+                  cpu: "1"
+                  memory: 1Gi

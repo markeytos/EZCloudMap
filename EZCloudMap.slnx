@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/EZCloudMap.Cli/EZCloudMap.Cli.csproj" />
+    <Project Path="src/EZCloudMap.Core/EZCloudMap.Core.csproj" />
+    <Project Path="src/EZCloudMap.Functions/EZCloudMap.Functions.csproj" />
+    <Project Path="src/EZCloudMap.Monitoring/EZCloudMap.Monitoring.csproj" />
+    <Project Path="src/EZCloudMap.Viewer/EZCloudMap.Viewer.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/EZCloudMap.Functions.Tests/EZCloudMap.Functions.Tests.csproj" />
+    <Project Path="tests/EZCloudMap.Tests/EZCloudMap.Tests.csproj" />
+  </Folder>
+</Solution>

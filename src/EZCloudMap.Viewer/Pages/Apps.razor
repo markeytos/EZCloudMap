@@ -1,0 +1,125 @@
+@page "/apps"
+@inherits ReportPage
+
+<PageHeader Title="Apps and certificates" Text="How each app signs in, what it can reach, and who issued its certificate." />
+@if (Report == null)
+{
+    <NothingOpen />
+    return;
+}
+<div class="buttons">
+    <button class="btn plain" aria-pressed="@(!_showsExpired ? "true" : "false")" @onclick="() => _showsExpired = false">Working credentials</button>
+    <button class="btn plain" aria-pressed="@(_showsExpired ? "true" : "false")" @onclick="() => _showsExpired = true">Expired, @Report.Credentials.Count(credential => credential.IsExpired)</button>
+</div>
+<div class="card">
+    <table class="stack">
+        <thead><tr><th scope="col">App</th><th scope="col">Has access to</th><th scope="col">Signs in with</th><th scope="col">Result</th><th scope="col">Expires</th></tr></thead>
+        <tbody>
+            @foreach (IGrouping<string, AppCredential> sameKind in _rows.Take(ShownRows))
+            {
+                AppCredential credential = sameKind.First();
+                <tr @key="sameKind.Key">
+                    <td data-label="App"><span class="mono">@credential.App.Name</span></td>
+                    <td data-label="Has access to"><span>@DescribeAccess(credential.App)</span></td>
+                    <td data-label="Signs in with"><span>@DescribeType(credential, sameKind.Count())<small>@DescribeIssuer(credential)</small>
+                        @if (Report.Graph.FindSharedCertificate(credential.Credential.ID) is { } shared)
+                        {
+                            <small class="bad">Same key as @string.Join(", ", shared.GetOtherApps(credential.App.ID).Select(app => app.Name))</small>
+                        }
+                    </span></td>
+                    <td data-label="Result"><span><span class="badge @GetTone(credential)">@credential.Verdict</span></span></td>
+                    <td data-label="Expires"><span class="@(credential.IsExpiringSoon ? "bad" : null)">@(sameKind.Max(same => same.ExpiresOn)?.ToString("d MMM yyyy") ?? "Never")</span></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    @if (_rows.Count > ShownRows)
+    {
+        <small>Showing the first @ShownRows of @_rows.Count.</small>
+    }
+</div>
+@if (Report.Graph.SharedCertificates.Count > 0)
+{
+    <div class="card rows">
+        <h2>Certificates used by several apps</h2>
+        <p>Whoever gets the private key from one of these apps can sign in as all of them.</p>
+        @foreach (SharedCertificate certificate in Report.Graph.SharedCertificates)
+        {
+            <div class="row" @key="certificate.ID">
+                <span class="badge high">@certificate.Apps.Count apps</span>
+                <div><strong>@certificate.Name</strong><br /><small>@string.Join(", ", certificate.Apps.Select(app => app.Name))</small></div>
+                <a class="btn plain" href="access-map?about=@Uri.EscapeDataString(certificate.ID)">Show on the map</a>
+            </div>
+        }
+    </div>
+}
+<div class="card">
+    <h2>CAs you trust</h2>
+    <p>@(TenantState.TrustedCACount == 0 ? "You have not listed any CA yet, so no certificate can show as issued by yours." : $"{TenantState.TrustedCACount} CA certificates.") A certificate only counts as issued when its signature matches one of these. The issuer name alone proves nothing.</p>
+    <div><a class="btn plain" href="open-snapshot">Add a CA certificate</a></div>
+</div>
+
+@code {
+    private const int ShownRows = 200;
+    private bool _showsExpired;
+
+    // An app can hold dozens of certificates of the same kind. One row for them is enough.
+    private List<IGrouping<string, AppCredential>> _rows
+    {
+        get
+        {
+            return Report!.Credentials
+                .Where(credential => credential.IsExpired == _showsExpired)
+                .OrderBy(credential => credential.App.Name, StringComparer.OrdinalIgnoreCase)
+                .GroupBy(credential => string.Join('|', credential.App.ID, credential.CredentialType, credential.Verdict, credential.Certificate?.Issuer, Report.Graph.FindSharedCertificate(credential.Credential.ID)?.ID))
+                .ToList();
+        }
+    }
+
+    private string DescribeAccess(CloudNode app)
+    {
+        List<string> access = Report!.Graph.GetOutgoing(app.ID, EdgeKinds.Role)
+            .Select(edge => $"{edge.Label} on {Report.Graph.GetName(edge.To)}")
+            .Concat(Report.Graph.GetOutgoing(app.ID, EdgeKinds.AccessPolicy).Select(edge => $"Access policy on {Report.Graph.GetName(edge.To)}"))
+            .Concat(Report.Graph.GetOutgoing(app.ID, EdgeKinds.DirectoryRole).Select(edge => edge.Label))
+            .Concat(Report.Graph.GetOutgoing(app.ID, EdgeKinds.GraphPermission).Select(edge => "Graph: " + Report.Graph.GetName(edge.To)))
+            .Distinct()
+            .ToList();
+        if (access.Count == 0)
+        {
+            return "Nothing we scanned";
+        }
+        string firstFew = string.Join(", ", access.Take(3));
+        return access.Count > 3 ? $"{firstFew} and {access.Count - 3} more" : firstFew;
+    }
+
+    private static string DescribeType(AppCredential credential, int amount)
+    {
+        string name = credential.CredentialType switch
+        {
+            CredentialTypes.Secret => "Client secret",
+            CredentialTypes.Federated => "Federated",
+            _ => "Certificate",
+        };
+        return amount == 1 ? name : $"{name}, {amount} of them";
+    }
+
+    private static string DescribeIssuer(AppCredential credential)
+    {
+        return credential.CredentialType switch
+        {
+            CredentialTypes.Certificate => "Issuer: " + credential.Certificate?.Issuer,
+            CredentialTypes.Federated => credential.Credential.GetSetting(SettingNames.Subject) ?? "",
+            _ => "",
+        };
+    }
+
+    private static string GetTone(AppCredential credential)
+    {
+        if (credential.IsExpired)
+        {
+            return "low";
+        }
+        return credential.IsFromTrustedCA || credential.CredentialType == CredentialTypes.Federated ? "ok" : "medium";
+    }
+}

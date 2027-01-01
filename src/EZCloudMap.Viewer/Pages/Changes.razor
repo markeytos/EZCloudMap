@@ -1,0 +1,156 @@
+@using EZCloudMap.Core.Monitor
+@page "/changes"
+@inherits ReportPage
+@inject IMonitorService MonitorService
+@inject ISnackbar Snackbar
+
+@if (Report?.Baseline == null)
+{
+    <PageHeader Title="Changes" Text="What differs between two snapshots of the same tenant." />
+    <div class="card"><h2>Nothing to compare with yet</h2><p>@(MonitorService.IsConnected ? "Approve a first baseline, and every later difference shows up here." : "Open an older snapshot of the same tenant to see what changed since then.")</p><div><a class="btn" href="open-snapshot">Open an older snapshot</a></div></div>
+    return;
+}
+<PageHeader Title="Changes" Text="@($"Everything that differs from the snapshot of {Report.Baseline.Snapshot.ScannedAt:d MMM yyyy, HH:mm} UTC.")">
+    @if (MonitorService.Status?.CanApprove == true && Report.Changes.Count > 0)
+    {
+        <button class="btn plain" @onclick="() => _isConfirming = true">Accept everything</button>
+    }
+</PageHeader>
+@if (MonitorService.Status?.Baseline is { } baseline)
+{
+    <small>Baseline accepted by @baseline.ApprovedBy on @baseline.ApprovedOn.ToString("d MMM yyyy").</small>
+}
+@if (_isConfirming)
+{
+    <div class="banner warn">
+        <span>All @Report.Changes.Count changes become normal, and you won’t be alerted about them again.
+            @if (UnreadAreas.Count > 0)
+            {
+                <br /><strong>This scan couldn’t read everything: @string.Join(", ", UnreadAreas).</strong><text> Changes there won’t raise an alert.</text>
+                <br /><label><input type="checkbox" @bind="_acceptsIncompleteAreas" /> I accept that</label>
+            }
+        </span>
+        <span class="buttons">
+            <button class="btn" disabled="@(_isSaving || (UnreadAreas.Count > 0 && !_acceptsIncompleteAreas))" @onclick="AcceptEverythingAsync">Accept all @Report.Changes.Count</button>
+            <button class="btn plain" @onclick="() => _isConfirming = false">Cancel</button>
+        </span>
+    </div>
+}
+<div class="card rows">
+    @foreach (TenantChange change in Report.Changes)
+    {
+        SentinelVerdict verdict = Report.BlindSpotAnalyzer.WouldSentinelSee(change);
+        ChangeActor? actor = MonitorService.Status?.ChangeActors.Find(actor => actor.ChangeKey == change.Key);
+        ChangeApproval? approval = MonitorService.Approvals.FirstOrDefault(approval => approval.ChangeKey == change.Key);
+        <div class="row" @key="change.Key">
+            @if (approval == null)
+            {
+                <SeverityBadge Severity="change.Severity" />
+            }
+            else
+            {
+                <span class="badge ok">Approved</span>
+            }
+            <div>
+                <strong>@change.Title</strong><br /><small>@change.Detail</small><br />
+                @if (actor != null)
+                {
+                    <text>@actor.Summary</text><br />
+                }
+                <span class="@(verdict.Answer == SentinelVerdict.Probably ? "good" : "bad")">Would Sentinel have seen it? @verdict.Answer.</span> @verdict.Reason
+                @if (approval != null)
+                {
+                    <br /><small>@approval.ApprovedBy, @approval.ApprovedOn.ToString("d MMM yyyy"): @approval.Reason</small>
+                }
+                @if (_approvingKey == change.Key)
+                {
+                    <div class="buttons" style="margin-top:10px">
+                        <MudTextField @bind-Value="_reason" Label="Why is this fine?" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="300" Immediate="true" AutoFocus="true" />
+                        <button class="btn" disabled="@(string.IsNullOrWhiteSpace(_reason) || _isSaving)" @onclick="() => ApproveAsync(change)">Approve</button>
+                        <button class="btn plain" @onclick="() => _approvingKey = null">Cancel</button>
+                    </div>
+                }
+            </div>
+            @if (approval == null && MonitorService.Status?.CanApprove == true && _approvingKey != change.Key)
+            {
+                <button class="btn plain" @onclick="() => StartApproving(change)">Approve</button>
+            }
+        </div>
+    }
+    @if (Report.Changes.Count == 0)
+    {
+        <p>Nothing changed.</p>
+    }
+</div>
+
+@code {
+    private string? _approvingKey;
+    private string _reason = "";
+    private bool _isSaving;
+    private bool _isConfirming;
+    private bool _acceptsIncompleteAreas;
+
+    private List<string> UnreadAreas
+    {
+        get
+        {
+            return Report!.Snapshot.Coverage
+                .Where(coverage => coverage.State != ScanCoverage.Complete)
+                .Select(coverage => coverage.Area)
+                .ToList();
+        }
+    }
+
+    private async Task AcceptEverythingAsync()
+    {
+        _isSaving = true;
+        try
+        {
+            string? problem = await MonitorService.ApproveBaselineAsync(Report!.Snapshot.ScannedAt, _acceptsIncompleteAreas);
+            if (problem != null)
+            {
+                Snackbar.Add(problem, MudBlazor.Severity.Error);
+                return;
+            }
+            await MonitorService.LoadAsync(TenantState);
+            _isConfirming = false;
+        }
+        catch (HttpRequestException)
+        {
+            Snackbar.Add("The monitor didn’t answer. Your session may have ended, so reload the page and try again. Nothing was accepted.", MudBlazor.Severity.Error);
+        }
+        finally
+        {
+            _isSaving = false;
+        }
+    }
+
+    private void StartApproving(TenantChange change)
+    {
+        _approvingKey = change.Key;
+        _reason = "";
+    }
+
+    private async Task ApproveAsync(TenantChange change)
+    {
+        _isSaving = true;
+        try
+        {
+            string? problem = await MonitorService.ApproveAsync(change.Key, _reason.Trim());
+            if (problem != null)
+            {
+                Snackbar.Add(problem, MudBlazor.Severity.Error);
+                return;
+            }
+            _approvingKey = null;
+        }
+        catch (HttpRequestException)
+        {
+            Snackbar.Add("The monitor didn’t answer. Your session may have ended, so reload the page and try again. Nothing was approved.", MudBlazor.Severity.Error);
+        }
+        finally
+        {
+            _isSaving = false;
+        }
+    }
+}

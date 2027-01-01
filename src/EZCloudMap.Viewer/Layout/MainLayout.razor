@@ -1,0 +1,77 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject TenantState TenantState
+@inject IMonitorService MonitorService
+
+<MudThemeProvider Theme="_theme" />
+<MudPopoverProvider />
+<MudSnackbarProvider />
+<MudDialogProvider />
+<a class="skip" href="#content">Skip to content</a>
+<div class="shell">
+    <NavMenu />
+    <main class="main" id="content">
+        @if (TenantState.IsSample)
+        {
+            <div class="banner">
+                <span>This is a made-up company, so you can look around.</span>
+                <a href="open-snapshot">Open your own snapshot</a>
+            </div>
+        }
+        @if (_loadProblem != null)
+        {
+            <div class="banner warn" role="alert">@_loadProblem</div>
+        }
+        @if (MonitorService.Status?.WaitingForAccess.Count > 0)
+        {
+            <div class="banner warn" role="alert"><span><strong>Not watching yet.</strong> EZCloudMap still needs access to: @string.Join(", ", MonitorService.Status.WaitingForAccess). Run the access script from the setup guide. Until then, no change raises an alert.</span><a href="scan-coverage">Details</a></div>
+        }
+        @if (_isLoading)
+        {
+            <p role="status">Loading the latest scan…</p>
+        }
+        else
+        {
+            @Body
+        }
+    </main>
+</div>
+
+@code {
+    private readonly MudTheme _theme = new()
+    {
+        PaletteLight = new PaletteLight { Primary = "#0071a2", TextPrimary = "#181d23" },
+        Typography = new Typography
+        {
+            Default = new DefaultTypography { FontFamily = ["Inter", "Segoe UI", "system-ui", "sans-serif"] },
+        },
+    };
+    private bool _isLoading = true;
+    private string? _loadProblem;
+
+    protected override async Task OnInitializedAsync()
+    {
+        TenantState.Changed += StateHasChanged;
+        if (MonitorService.IsConnected)
+        {
+            try
+            {
+                await MonitorService.LoadAsync(TenantState);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidDataException)
+            {
+                _loadProblem = $"The latest scan could not be loaded. {ex.Message}";
+            }
+        }
+        else if (TenantState.Report == null)
+        {
+            TenantState.OpenSample();
+        }
+        _isLoading = false;
+    }
+
+    public void Dispose()
+    {
+        TenantState.Changed -= StateHasChanged;
+    }
+}
